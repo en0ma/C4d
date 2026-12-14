@@ -1,0 +1,52 @@
+name: Install Cinema 4D
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      C4D_INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2026.4.0/Cinema4D_2026_2026.4_Win.exe
+      C4D_INSTALL_DIR: 'C:\Program Files\Maxon Cinema 4D 2026'
+
+    steps:
+      - name: Download official Cinema 4D 2026.4.0 installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'Cinema4D-installer.exe'
+          curl.exe --fail --location --retry 3 --output "$installer" "$env:C4D_INSTALLER_URL"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed: $LASTEXITCODE" }
+          $signature = Get-AuthenticodeSignature -FilePath $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Maxon') {
+            throw "Installer signature could not be verified: $($signature.Status)"
+          }
+          Get-Item $installer | Select-Object Name, Length
+
+      - name: Install Cinema 4D silently
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'Cinema4D-installer.exe'
+          $arguments = '--mode unattended --unattendedmodeui none --prefix "' + $env:C4D_INSTALL_DIR + '"'
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) {
+            throw "Cinema 4D installation failed with exit code $($process.ExitCode)"
+          }
+
+      - name: Verify installation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem -Path $env:C4D_INSTALL_DIR -Filter 'Cinema 4D.exe' -File -Recurse |
+            Select-Object -First 1
+          if (-not $exe) { throw 'Cinema 4D executable not found after installation.' }
+          Write-Host "Cinema 4D installed at $($exe.FullName)"
+          Write-Host "File version: $($exe.VersionInfo.FileVersion)"
+          "C4D_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+          "Cinema 4D installed: `$($exe.FullName)`" >> $env:GITHUB_STEP_SUMMARY
